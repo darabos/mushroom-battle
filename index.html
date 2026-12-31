@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Clash of Mushrooms</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍄</text></svg>" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="canvas"></canvas>
+
+    <div id="hud" hidden>
+      <div id="banner"><span class="side p0"></span><span id="phase"></span><span class="side p1"></span></div>
+      <div id="caption" aria-live="polite"></div>
+      <section id="control" class="card">
+        <h2 id="who"></h2>
+        <p id="hint"></p>
+        <div id="palette"></div>
+        <div id="buttons"></div>
+      </section>
+      <section id="log-card" class="card">
+        <h2>Forest gossip</h2>
+        <ol id="log"></ol>
+        <div class="legend"><span>🌼 nothing found</span><span>🟤 shot missed</span></div>
+      </section>
+    </div>
+
+    <div id="overlay"><div id="dialog"></div></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,81 @@
+:root {
+  --cream: #fff6da;
+  --ink: #2c2018;
+  --red: #ff7a5c;
+  --blue: #8ea2ff;
+  --gold: #ffc94d;
+  --top: 52vh; /* Height of the shared board. Read by main.js. */
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; height: 100vh; overflow: hidden; background: #1d3b33; color: var(--cream);
+  font: 16px/1.45 'Trebuchet MS', 'Segoe UI', sans-serif; user-select: none;
+}
+#canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+h1, h2 { font-family: Georgia, 'Times New Roman', serif; margin: 0; }
+
+#hud { position: fixed; inset: 0; pointer-events: none; }
+#hud::after {
+  content: ''; position: absolute; left: 0; right: 0; top: calc(var(--top) - 2px); height: 5px;
+  background: linear-gradient(90deg, var(--red), var(--gold), var(--blue));
+}
+#banner {
+  position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: flex; gap: 14px; align-items: center;
+  background: rgba(20, 30, 26, 0.8); border-radius: 99px; padding: 4px 18px; white-space: nowrap; z-index: 1;
+}
+.side { opacity: 0.55; font-weight: bold; }
+.side.active { opacity: 1; text-decoration: underline; text-underline-offset: 4px; }
+.p0 { color: var(--red); }
+.p1 { color: var(--blue); }
+#phase { color: var(--gold); font-family: Georgia, serif; }
+#caption {
+  position: absolute; top: calc(var(--top) - 54px); left: 50%; transform: translateX(-50%); z-index: 1;
+  background: var(--cream); color: var(--ink); padding: 6px 20px; border-radius: 99px; font-weight: bold;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); transition: opacity 0.25s; white-space: nowrap;
+}
+#caption:empty { opacity: 0; }
+.card {
+  position: absolute; top: calc(var(--top) + 18px); bottom: 16px; width: min(23vw, 340px); padding: 14px 18px;
+  background: rgba(20, 30, 26, 0.82); border: 2px solid rgba(255, 246, 218, 0.16); border-radius: 18px;
+  display: flex; flex-direction: column; pointer-events: auto; overflow: auto;
+}
+.card h2 { font-size: 20px; }
+.card p { margin: 6px 0 10px; }
+#control { left: 16px; }
+#log-card { right: 16px; }
+#log { list-style: none; margin: 8px 0; padding: 0; overflow-y: auto; flex: 1; font-size: 14px; user-select: text; }
+#log li { padding: 2px 0 2px 10px; border-left: 3px solid; margin-bottom: 4px; }
+#log span { color: var(--cream); }
+.legend { font-size: 13px; opacity: 0.75; display: flex; gap: 12px; flex-wrap: wrap; }
+
+button {
+  font: inherit; font-weight: bold; color: var(--ink); background: var(--gold); border: 0; border-radius: 12px;
+  padding: 9px 16px; cursor: pointer; box-shadow: 0 4px 0 #b57f1c; transition: transform 0.08s;
+}
+button:hover { filter: brightness(1.08); }
+button:active { transform: translateY(3px); box-shadow: 0 1px 0 #b57f1c; }
+button:disabled { filter: grayscale(0.9) brightness(0.65); cursor: default; }
+button:focus-visible { outline: 3px solid white; }
+button.quiet { background: #dccfae; box-shadow: 0 4px 0 #94855e; }
+#palette, #buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+#palette button { padding: 5px 11px; background: #3d5a4c; color: var(--cream); box-shadow: none; border: 2px solid transparent; }
+#palette button.selected { border-color: var(--gold); }
+#palette button.done { opacity: 0.5; }
+
+#overlay {
+  position: fixed; inset: 0; display: grid; place-items: center; z-index: 5; padding: 16px;
+  transition: opacity 0.35s; --glow: #38664f;
+}
+#overlay.solid { background: radial-gradient(circle at 50% 35%, var(--glow), #14251f 75%); }
+#overlay.title { background: linear-gradient(rgba(15, 28, 23, 0.15), rgba(15, 28, 23, 0.75)); }
+#overlay.end { place-items: end center; }
+#overlay.gone { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity 0.35s, visibility 0s 0.35s; }
+#overlay[data-player='0'] { --glow: #8a3526; }
+#overlay[data-player='1'] { --glow: #3b478f; }
+#dialog { text-align: center; max-width: 660px; max-height: 100%; overflow: auto; padding: 8px 20px 16px; }
+#dialog h1 { font-size: clamp(34px, 6vw, 68px); line-height: 1.1; color: var(--cream); text-shadow: 0 4px 0 #7c2418, 0 8px 24px #000; }
+#dialog p { font-size: 18px; text-shadow: 0 1px 5px #000; }
+#dialog button { font-size: 20px; padding: 12px 30px; margin: 8px; }
+#dialog .big { font-size: 74px; line-height: 1.1; }
+#dialog ul { text-align: left; background: rgba(20, 30, 26, 0.82); border-radius: 16px; padding: 14px 20px 14px 36px; }
