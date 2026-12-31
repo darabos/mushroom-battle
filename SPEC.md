@@ -48,3 +48,37 @@ structures for the buildings. Make it look nice. Use a mushroom theme for everyt
 is "Clash of Mushrooms". Catapults throw spores, mushroom soldiers march, etc.
 Give the two sides somewhat different models. The Pet for one side is a hedgehog.
 The Pet for the other side is a crow. Make cute anymations for everything.
+
+# Empires
+
+At the start of the game you can choose one empire
+
+1. Prickly Empire
+
+It has the hedgehog as a pet.
+The hedgehog kills soldiers if they attack it.
+
+2. Shadow Empire
+
+It has the crow as the pet.
+The crow can move anybody on its side, not just those in its column.
+
+3. Mole Empire
+
+It has a mole as the pet.
+The mole can see everyting in its row.
+
+4. Drakon Empire
+
+It has a dragon for the pet.
+The catapult's fireballs detonate in a 3x3 square.
+
+5. Patient Empire
+
+Instead of mushrooms, its buildings are snails. They can move themselves
+and have higher HP due to the shells. The snail soldiers
+leave a slime trail that blocks movement for enemy buildings and soldiers.
+They don't have a pet or a catapult though.
+
+Each empire should have its unique style, but they all need to have a red and a blue
+version, so both players can choose the same empire if they wish.

@@ -12,7 +12,16 @@ export const DRONES = 3;
 export const QUIET_LIMIT = 40;
 
 export const HP = { castle: 5, catapult: 3, barracks: 2, pet: 2 };
-export const ROSTER = ['castle', 'catapult', 'barracks', 'barracks', 'pet'];
+const ROSTER = ['castle', 'catapult', 'barracks', 'barracks', 'pet'];
+
+export const EMPIRES = {
+  prickly: { pet: 'hedgehog' }, // The Pet kills soldiers that attack it.
+  shadow: { pet: 'crow' }, // The Pet can move any building, not just the ones in its column.
+  mole: { pet: 'mole' }, // The Pet reveals everything in its rows during the battle.
+  drakon: { pet: 'dragon' }, // Catapult shots hit a 3x3 area.
+  // Snails. Every building can move itself, and the soldiers leave slime behind.
+  patient: { pet: null, roster: ['castle', 'barracks', 'barracks'], hp: { castle: 8, barracks: 4 } },
+};
 
 const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 
@@ -41,21 +50,24 @@ export function cellsOf(b) {
   return shape(b.type, b.rot).map(([dx, dy]) => [b.x + dx, b.y + dy]);
 }
 
-export function newGame() {
+export function newGame(empires = ['prickly', 'shadow']) {
   let id = 1;
-  const roster = owner =>
-    ROSTER.map(type => ({
-      id: id++, type, owner, x: null, y: null, rot: 0,
-      hp: HP[type], maxHp: HP[type], alive: true, revealed: false,
+  const roster = owner => {
+    const empire = empires[owner], { roster = ROSTER, hp = HP } = EMPIRES[empire];
+    return roster.map(type => ({
+      id: id++, type, owner, empire, x: null, y: null, rot: 0,
+      hp: hp[type], maxHp: hp[type], alive: true, revealed: false,
     }));
+  };
   return {
     phase: 'build',
     current: 0,
     winner: null, // 0, 1 or 'draw'
     reason: null, // 'castle' or 'stalemate'
-    players: [0, 1].map(p => ({ buildings: roster(p), drones: DRONES })),
+    players: [0, 1].map(p => ({ empire: empires[p], buildings: roster(p), drones: DRONES })),
     soldiers: [],
     marks: {}, // Shared knowledge about cells: 'empty', 'miss' or 'rubble'.
+    slime: {}, // Cells with snail slime: { owner, revealed }.
     nextId: 100,
     quiet: 0, // Turns since a building was last hit.
   };
@@ -76,6 +88,7 @@ export function canPlace(s, b, x, y, rot = b.rot) {
   const cells = cellsOf({ ...b, x, y, rot });
   if (!cells.every(([cx, cy]) => inBoard(cx, cy) && homeOf(cx) === b.owner)) return false;
   if (cells.some(([cx, cy]) => soldiersAt(s, cx, cy, other(b.owner)).length)) return false;
+  if (cells.some(([cx, cy]) => s.slime[key(cx, cy)]?.owner === other(b.owner))) return false;
   return s.players[b.owner].buildings.every(o =>
     o.id === b.id || !placed(o) ||
     cellsOf(o).every(([ox, oy]) =>
@@ -146,15 +159,27 @@ export function sendDrone(s, x, y) {
   s.players[owner].drones--;
   s.current = other(owner);
   if (s.players.every(p => p.drones === 0)) s.phase = 'battle';
-  return [{ type: 'drone', public: true, owner, x, y, building: b ? { ...b } : null, state: clone(s) }];
+  const events = [{ type: 'drone', public: true, owner, x, y, building: b ? { ...b } : null, state: clone(s) }];
+  if (s.phase === 'battle') events.push(...moleVision(s));
+  return events;
 }
 
 // ---------------------------------------------------------------- Stage three
 
+/** The cells hit when player `p` shoots at a cell. */
+export function blast(s, p, x, y) {
+  if (s.players[p].empire !== 'drakon') return [[x, y]];
+  const cells = [];
+  for (let cy = y - 1; cy <= y + 1; cy++)
+    for (let cx = x - 1; cx <= x + 1; cx++) if (inBoard(cx, cy)) cells.push([cx, cy]);
+  return cells;
+}
+
 export function canShoot(s, x, y) {
   if (!inBoard(x, y)) return false;
   // Shooting at your own half only makes sense when there are invaders there.
-  return homeOf(x) !== s.current || soldiersAt(s, x, y, other(s.current)).length > 0;
+  return homeOf(x) !== s.current ||
+    blast(s, s.current, x, y).some(([cx, cy]) => homeOf(cx) === s.current && soldiersAt(s, cx, cy, other(s.current)).length);
 }
 
 /** A Barracks is blocked while its doorstep is still occupied by earlier soldiers. */
@@ -162,10 +187,13 @@ export function canDeploy(s, b) {
   return b.type === 'barracks' && placed(b) && !soldiersAt(s, b.x, b.y, b.owner).length;
 }
 
-export function petTargets(s, pet) {
-  if (!placed(pet)) return [];
-  return s.players[pet.owner].buildings.filter(b =>
-    placed(b) && cellsOf(b).some(([x]) => x === pet.x) && moveSpots(s, b).length);
+/** The buildings that `mover` can move: the Pet moves others too, snails just themselves. */
+export function moveTargets(s, mover) {
+  if (!placed(mover)) return [];
+  const reach = b => mover.type === 'pet'
+    ? mover.empire === 'shadow' || cellsOf(b).some(([x]) => x === mover.x)
+    : mover.empire === 'patient' && b.id === mover.id;
+  return s.players[mover.owner].buildings.filter(b => placed(b) && reach(b) && moveSpots(s, b).length);
 }
 
 export function moveSpots(s, b) {
@@ -179,9 +207,7 @@ export function moveSpots(s, b) {
 export function canUse(s, b) {
   if (s.phase !== 'battle' || b.owner !== s.current || !placed(b)) return false;
   if (b.type === 'catapult') return true;
-  if (b.type === 'barracks') return canDeploy(s, b);
-  if (b.type === 'pet') return petTargets(s, b).length > 0;
-  return false;
+  return canDeploy(s, b) || moveTargets(s, b).length > 0;
 }
 
 const hasAction = s => s.players[s.current].buildings.some(b => canUse(s, b));
@@ -189,31 +215,33 @@ const hasAction = s => s.players[s.current].buildings.some(b => canUse(s, b));
 export function shoot(s, id, x, y) {
   const c = findBuilding(s, id);
   assert(c.type === 'catapult' && canUse(s, c) && canShoot(s, x, y), 'Illegal shot');
-  const enemy = other(s.current);
-  const kills = soldiersAt(s, x, y, enemy).map(u => u.id);
+  const enemy = other(s.current), cells = blast(s, s.current, x, y);
+  const kills = cells.flatMap(([cx, cy]) => soldiersAt(s, cx, cy, enemy)).map(u => u.id);
   s.soldiers = s.soldiers.filter(u => !kills.includes(u.id));
-  let b = buildingAt(s, x, y);
-  if (b?.owner !== enemy) b = null;
-  if (b) damage(s, b);
-  else if (homeOf(x) === enemy) s.marks[key(x, y)] = 'miss';
+  // A building is only hurt once, even if it is hit on multiple cells.
+  const hit = new Set(cells.map(([cx, cy]) => buildingAt(s, cx, cy)).filter(b => b?.owner === enemy));
+  for (const [cx, cy] of cells)
+    if (homeOf(cx) === enemy && !buildingAt(s, cx, cy)) s.marks[key(cx, cy)] = 'miss';
+  for (const b of hit) damage(s, b);
   const ev = {
-    type: 'shot', public: true, owner: s.current, catapult: id, catapultRevealed: c.revealed,
-    x, y, kills, building: b ? { ...b } : null, state: clone(s),
+    type: 'shot', public: true, owner: s.current, empire: c.empire, catapult: id, catapultRevealed: c.revealed,
+    x, y, cells, kills, buildings: [...hit].map(b => ({ ...b })), state: clone(s),
   };
   return endTurn(s, [ev]);
 }
 
 export function deploy(s, id) {
   const b = findBuilding(s, id);
-  assert(b.type === 'barracks' && canUse(s, b), 'Barracks cannot send soldiers');
-  s.soldiers.push({ id: s.nextId++, owner: b.owner, x: b.x, y: b.y, revealed: false });
+  assert(canUse(s, b) && canDeploy(s, b), 'Barracks cannot send soldiers');
+  s.soldiers.push({ id: s.nextId++, owner: b.owner, empire: b.empire, x: b.x, y: b.y, revealed: false });
   return endTurn(s, [{ type: 'deploy', public: false, owner: b.owner, barracks: id, state: clone(s) }]);
 }
 
-export function petMove(s, petId, id, x, y) {
-  const pet = findBuilding(s, petId), b = findBuilding(s, id);
-  assert(pet.type === 'pet' && canUse(s, pet), 'The Pet cannot act');
-  assert(petTargets(s, pet).includes(b), 'Out of reach for the Pet');
+/** The Pet (or a snail) moves a building. */
+export function move(s, moverId, id, x, y) {
+  const mover = findBuilding(s, moverId), b = findBuilding(s, id);
+  assert(canUse(s, mover), 'This building cannot act');
+  assert(moveTargets(s, mover).includes(b), 'Out of reach');
   assert((x !== b.x || y !== b.y) && canPlace(s, b, x, y), 'Illegal placement');
   const before = { ...b };
   Object.assign(b, { x, y });
@@ -223,7 +251,7 @@ export function petMove(s, petId, id, x, y) {
     clearMarks(s, b);
   }
   return endTurn(s, [{
-    type: 'pet', public: b.revealed, owner: b.owner, pet: petId, petRevealed: pet.revealed,
+    type: 'move', public: b.revealed, owner: b.owner, mover: moverId, moverRevealed: mover.revealed,
     building: { ...b }, from: { x: before.x, y: before.y }, state: clone(s),
   }]);
 }
@@ -251,30 +279,69 @@ function damage(s, b) {
   }
 }
 
+/** Moles reveal every enemy thing in their rows. This applies continuously during the battle. */
+function moleVision(s) {
+  const events = [];
+  for (const p of [0, 1]) {
+    const mole = s.players[p].buildings.find(b => b.type === 'pet' && b.empire === 'mole' && placed(b));
+    if (!mole) continue;
+    const enemy = other(p), rows = cellsOf(mole).map(c => c[1]), found = [], cells = [];
+    for (const u of s.soldiers)
+      if (u.owner === enemy && rows.includes(u.y) && !u.revealed) { u.revealed = true; cells.push([u.x, u.y]); }
+    for (const y of rows) {
+      for (let x = enemy * HALF; x < (enemy + 1) * HALF; x++) {
+        const k = key(x, y), b = buildingAt(s, x, y), slime = s.slime[k];
+        if (slime && !slime.revealed) { slime.revealed = true; cells.push([x, y]); }
+        if (b && !b.revealed) { reveal(s, b); found.push(b); cells.push([x, y]); }
+        if (!b && !s.marks[k]) { s.marks[k] = 'empty'; cells.push([x, y]); }
+      }
+    }
+    if (cells.length) {
+      events.push({ type: 'mole', public: true, owner: p, mole: mole.id, moleRevealed: mole.revealed,
+        cells, buildings: found.map(b => ({ ...b })), state: clone(s) });
+    }
+  }
+  return events;
+}
+
 /** All soldiers of the current player take one step, the ones in front first. */
 function march(s) {
   const owner = s.current, enemy = other(owner), dir = marchDir(owner);
   const steps = [];
   const mine = s.soldiers.filter(u => u.owner === owner).sort((a, b) => (b.x - a.x) * dir);
   const remove = id => { s.soldiers = s.soldiers.filter(u => u.id !== id); };
+  const leaveSlime = u => {
+    if (u.empire === 'patient') s.slime[key(u.x, u.y)] = { owner, revealed: u.revealed };
+  };
   for (const u of mine) {
     if (s.phase === 'over') break;
-    const x = u.x + dir, y = u.y;
-    const step = { id: u.id, owner, from: { x: u.x, y }, to: { x, y } };
+    const x = u.x + dir, y = u.y, slime = s.slime[key(x, y)];
+    const step = { id: u.id, owner, empire: u.empire, from: { x: u.x, y }, to: { x, y } };
     const foe = soldiersAt(s, x, y, enemy)[0];
     const b = inBoard(x, y) ? buildingAt(s, x, y) : null;
     if (!inBoard(x, y)) {
+      leaveSlime(u);
       remove(u.id);
       steps.push({ ...step, kind: 'leave', public: true });
     } else if (foe) {
       remove(u.id);
       remove(foe.id);
-      steps.push({ ...step, kind: 'clash', public: true, foe: foe.id });
+      steps.push({ ...step, kind: 'clash', public: true, foe: foe.id, foeEmpire: foe.empire });
+    } else if (b?.owner === enemy && b.type === 'pet' && b.empire === 'prickly') {
+      reveal(s, b);
+      remove(u.id);
+      steps.push({ ...step, kind: 'prick', public: true, building: { ...b } });
     } else if (b?.owner === enemy) {
       damage(s, b);
       u.revealed = true;
       steps.push({ ...step, kind: 'attack', public: true, building: { ...b } });
+    } else if (slime?.owner === enemy) {
+      if (!slime.revealed) {
+        slime.revealed = u.revealed = true;
+        steps.push({ ...step, kind: 'stuck', public: true });
+      }
     } else if (!soldiersAt(s, x, y, owner).length) {
+      leaveSlime(u);
       u.x = x;
       if (homeOf(x) === enemy) {
         u.revealed = true;
@@ -289,7 +356,9 @@ function march(s) {
 
 function endTurn(s, events) {
   for (;;) {
+    if (s.phase !== 'over') events.push(...moleVision(s));
     if (s.phase !== 'over') events.push(...march(s));
+    if (s.phase !== 'over') events.push(...moleVision(s));
     s.quiet++;
     if (s.phase !== 'over') checkStalemate(s);
     if (s.phase === 'over') break;
@@ -303,7 +372,8 @@ function endTurn(s, events) {
 function checkStalemate(s) {
   const armed = allBuildings(s).some(b => b.alive && (b.type === 'catapult' || b.type === 'barracks'));
   if ((armed || s.soldiers.length) && s.quiet < QUIET_LIMIT) return;
-  const [a, b] = s.players.map(p => p.buildings.find(c => c.type === 'castle').hp);
+  // Compare the remaining share of HP, because not all Castles are equally strong.
+  const [a, b] = s.players.map(p => p.buildings.find(c => c.type === 'castle')).map(c => c.hp / c.maxHp);
   s.phase = 'over';
   s.reason = 'stalemate';
   s.winner = a === b ? 'draw' : a > b ? 0 : 1;
@@ -318,6 +388,7 @@ export function sharedView(s) {
     buildings: allBuildings(s).filter(b => placed(b) && (b.revealed || all)),
     soldiers: s.soldiers.filter(u => u.revealed || all),
     marks: s.marks,
+    slime: Object.fromEntries(Object.entries(s.slime).filter(([, v]) => v.revealed || all)),
   };
 }
 
@@ -330,5 +401,7 @@ export function privateView(s, p) {
     soldiers: s.soldiers.filter(u => homeOf(u.x) === p && (u.owner === p || u.revealed)),
     marks: Object.fromEntries(Object.entries(s.marks).filter(([k]) =>
       homeOf(+k.split(',')[0]) === p && !taken.has(k))),
+    slime: Object.fromEntries(Object.entries(s.slime).filter(([k, v]) =>
+      homeOf(+k.split(',')[0]) === p && (v.owner === p || v.revealed))),
   };
 }

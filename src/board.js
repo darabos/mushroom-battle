@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { ROWS, HALF, cellsOf, marchDir } from './engine.js';
 import {
-  HEIGHT, SIDES, anchor, bake, makeBuilding, makeDrone, makeMark, makeScenery, makeSoldiers, makeSpore, mat, mesh,
+  HEIGHT, SIDES, anchor, bake, makeBuilding, makeDrone, makeMark, makeScenery, makeSlime, makeSoldiers, makeSpore, mat, mesh,
 } from './models.js';
 import { clock, ease, tween, wait } from './tween.js';
 
@@ -38,10 +38,10 @@ function hpTexture(hp, max) {
   const k = `${hp}/${max}`;
   if (!hpTextures.has(k)) {
     const c = document.createElement('canvas');
-    c.width = 200;
+    c.width = 300;
     c.height = 44;
     const g = c.getContext('2d', CPU);
-    const w = max * 34 + 12, left = 100 - w / 2;
+    const w = max * 34 + 12, left = 150 - w / 2;
     g.fillStyle = 'rgba(20,24,30,0.75)';
     g.beginPath();
     g.roundRect(left, 2, w, 40, 20);
@@ -86,10 +86,12 @@ export class Board {
     this.buildings = new Map();
     this.soldiers = new Map();
     this.marks = new Map();
+    this.slime = new Map();
     this.actors = new Set(); // Short-lived animated things.
     this.puffs = [];
     this.spots = [];
     this.aspect = 1;
+    this.margins = { bottom: -0.97, top: 0.97 };
     this.spores = this.#makeAirSpores();
   }
 
@@ -156,8 +158,10 @@ export class Board {
 
   // ------------------------------------------------------------ Camera and picking
 
-  setAspect(aspect) {
+  /** The board is fitted between `bottom` and `top`, which are in normalized device coordinates. */
+  setAspect(aspect, margins = { bottom: -0.97, top: 0.97 }) {
     this.aspect = aspect;
+    this.margins = margins;
     this.fit();
   }
 
@@ -168,7 +172,8 @@ export class Board {
     cam.aspect = this.aspect;
     cam.updateProjectionMatrix();
     const w = this.count / 2 + 0.75, corners = [];
-    for (const x of [-w, w]) corners.push([x, 0, ROWS / 2 + 0.7], [x, 0, -ROWS / 2 - 0.2], [x * 0.9, 1.7, -ROWS / 2 + 0.6]);
+    for (const x of [-w, w]) corners.push([x, 0, ROWS / 2 + 0.7], [x, 0, -ROWS / 2 - 0.2], [x * 0.9, 2.3, -ROWS / 2 + 1]);
+    const { bottom, top } = this.margins;
     let near = 4, far = 90;
     const place = (dist, z) => {
       cam.position.set(0, Math.sin(up) * dist, z + Math.cos(up) * dist);
@@ -183,9 +188,9 @@ export class Board {
       for (let j = 0; j < 20; j++) { // Center vertically.
         const z = (z0 + z1) / 2;
         r = place(dist, z);
-        if (r.lo + r.hi > 0) z1 = z; else z0 = z;
+        if (r.lo + r.hi > top + bottom) z1 = z; else z0 = z;
       }
-      if (r.x < 0.98 && r.hi - r.lo < 1.94) far = dist; else near = dist;
+      if (r.x < 0.98 && r.hi - r.lo < top - bottom) far = dist; else near = dist;
     }
   }
 
@@ -221,6 +226,7 @@ export class Board {
     this.dynamic.clear();
     this.soldiers.clear();
     this.marks.clear();
+    this.slime.clear();
     this.highlight([]);
     this.setGhost(null);
   }
@@ -237,7 +243,17 @@ export class Board {
     }
     const wantS = new Map(view.soldiers.filter(u => this.has(u.x)).map(u => [u.id, u]));
     for (const [id, m] of this.soldiers) if (!wantS.has(id)) { this.dynamic.remove(m); this.soldiers.delete(id); }
-    for (const u of wantS.values()) this.#ensureSoldier(u.id, u.owner).position.copy(this.world(u.x, u.y));
+    for (const u of wantS.values()) this.#ensureSoldier(u.id, u.owner, u.empire).position.copy(this.world(u.x, u.y));
+    const slime = Object.entries(view.slime).filter(([k]) => this.has(parseInt(k)));
+    for (const [k, m] of this.slime) if (!view.slime[k]) { this.dynamic.remove(m); this.slime.delete(k); }
+    for (const [k, { owner }] of slime) {
+      if (this.slime.has(k)) continue;
+      const [x, y] = k.split(',').map(Number), m = makeSlime(owner, x, y);
+      m.position.copy(this.world(x, y));
+      this.dynamic.add(m);
+      this.slime.set(k, m);
+      if (!instant) tween(0.5, q => m.scale.set(Math.max(0.01, q), 1, Math.max(0.01, q)), ease.out);
+    }
     const wantM = new Map(Object.entries(view.marks).filter(([k]) => this.has(parseInt(k))));
     for (const [k, m] of this.marks) if (wantM.get(k) !== m.userData.kind) { this.dynamic.remove(m); this.marks.delete(k); }
     for (const [k, kind] of wantM) {
@@ -261,9 +277,9 @@ export class Board {
   #ensureBuilding(b, instant = false) {
     let e = this.buildings.get(b.id);
     if (!e) {
-      const root = new THREE.Group(), model = makeBuilding(b.type, b.owner, b.rot);
+      const root = new THREE.Group(), model = makeBuilding(b);
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, transparent: true }));
-      sprite.scale.set(1.35, 0.3, 1);
+      sprite.scale.set(2.025, 0.3, 1);
       sprite.renderOrder = 10;
       sprite.visible = false;
       root.add(model, sprite);
@@ -285,10 +301,10 @@ export class Board {
     sprite.material.needsUpdate = true;
   }
 
-  #ensureSoldier(id, owner) {
+  #ensureSoldier(id, owner, empire) {
     let m = this.soldiers.get(id);
     if (!m) {
-      m = makeSoldiers(owner);
+      m = makeSoldiers(owner, empire);
       m.userData.owner = owner;
       this.dynamic.add(m);
       this.soldiers.set(id, m);
@@ -318,14 +334,14 @@ export class Board {
   }
 
   setGhost(b, ok = true) {
-    const k = b && `${b.type}${b.owner}${b.rot}`;
+    const k = b && `${b.type}${b.owner}${b.rot}${b.empire}`;
     if (this.ghostKey !== k) {
       if (this.ghost) this.overlay.remove(this.ghost);
       this.ghost = null;
       this.ghostKey = k;
       if (b) {
         this.ghost = new THREE.Group();
-        this.ghost.add(makeBuilding(b.type, b.owner, b.rot));
+        this.ghost.add(makeBuilding(b));
         this.ghostMaterials = new Map();
         this.ghost.traverse(o => {
           if (!o.isMesh) return;
@@ -361,7 +377,8 @@ export class Board {
     if (ev.type === 'drone') await this.#playDrone(ev);
     else if (ev.type === 'shot') await this.#playShot(ev, sees);
     else if (ev.type === 'deploy' && sees(ev.public, ev.owner)) await this.#playDeploy(ev);
-    else if (ev.type === 'pet') await this.#playPet(ev, sees);
+    else if (ev.type === 'move') await this.#playMove(ev, sees);
+    else if (ev.type === 'mole') await this.#playMole(ev, sees);
     else if (ev.type === 'march') await Promise.all(ev.steps.map(s => this.#playStep(s, sees)));
     this.sync(view);
   }
@@ -428,24 +445,28 @@ export class Board {
       await wait(0.6);
       this.puff(start, [SIDES[ev.owner].trim], 8, 0.6);
     }
-    const spore = this.#actor(makeSpore(ev.owner), start), d = start.distanceTo(target);
+    const fire = ev.empire === 'drakon', dust = fire ? [0xff6a1a, 0xffc23d] : [SIDES[ev.owner].trim];
+    const spore = this.#actor(makeSpore(ev.owner, ev.empire), start), d = start.distanceTo(target);
     let trail = 0;
     await tween(0.7 + d * 0.05, k => {
       spore.position.lerpVectors(start, target, k);
       spore.position.y += Math.sin(k * Math.PI) * (1.2 + d * 0.16);
       if (k > trail) {
         trail += 0.07;
-        this.puff(spore.position, [SIDES[ev.owner].trim], 1, 0.15);
+        this.puff(spore.position, dust, 1, 0.15);
       }
     }, ease.linear);
     this.#dismiss(spore);
-    if (!this.has(ev.x)) return;
-    this.puff(target, [SIDES[ev.owner].trim, 0xfff2c4, SIDES[ev.owner].cap2], 24, 1.3);
+    const cells = ev.cells.filter(([x]) => this.has(x));
+    if (!cells.length) return;
+    this.puff(target, [...dust, 0xfff2c4, SIDES[ev.owner].cap2], 24, fire ? 2 : 1.3);
+    if (fire) for (const [x, y] of cells) this.puff(this.world(x, y, 0.1), [...dust, 0x5a4a48], 7, 1.2);
     for (const id of ev.kills) {
       const m = this.soldiers.get(id);
       if (m) this.#fling(m);
     }
-    if (ev.building) await this.#hurt(ev.building);
+    const hit = ev.buildings.filter(b => this.has(b.x));
+    if (hit.length) await Promise.all(hit.map(b => this.#hurt(b)));
     else await wait(0.7);
   }
 
@@ -490,11 +511,33 @@ export class Board {
     this.puff(e.root.position.clone().setY(0.2), [0xe8dcc0], 10, 0.7);
   }
 
-  async #playPet(ev, sees) {
-    const self = ev.pet === ev.building.id;
-    const pet = sees(ev.petRevealed, ev.owner) && this.buildings.get(ev.pet);
+  /** The mole listens, and dirt bursts up along its rows. */
+  async #playMole(ev, sees) {
+    const mole = sees(ev.moleRevealed, ev.owner) && this.buildings.get(ev.mole);
+    if (mole) mole.model.userData.busy = true;
+    const from = ev.owner === 0 ? 0 : 15;
+    await Promise.all(ev.cells.filter(([x]) => this.has(x)).map(async ([x, y]) => {
+      await wait(0.1 + Math.abs(x - from) * 0.05);
+      this.puff(this.world(x, y, 0.05), [0x6b4a30, 0x8d6844], 6, 0.7);
+      await wait(0.15);
+    }));
+    for (const b of ev.buildings) if (this.has(b.x)) this.#ensureBuilding(b);
+    await wait(0.4);
+    if (mole) mole.model.userData.busy = false;
+  }
+
+  async #playMove(ev, sees) {
+    const self = ev.mover === ev.building.id;
+    const pet = sees(ev.moverRevealed, ev.owner) && this.buildings.get(ev.mover);
     const cargo = sees(ev.public, ev.owner) && this.buildings.get(ev.building.id);
     if (!pet && !cargo) return;
+    if (ev.building.empire === 'patient') { // Snails do not hop.
+      const from = cargo.root.position.clone(), to = this.#place(ev.building);
+      cargo.model.userData.busy = true;
+      await tween(1.1 + from.distanceTo(to) * 0.3, k => cargo.root.position.lerpVectors(from, to, k));
+      cargo.model.userData.busy = false;
+      return;
+    }
     const hop = (e, n) => tween(0.3 * n, k => { e.model.position.y = Math.abs(Math.sin(k * Math.PI * n)) * 0.3; }, ease.linear);
     const travel = async (e, from, to, height) => {
       const d = from.distanceTo(to);
@@ -533,7 +576,7 @@ export class Board {
     const { from, to, owner } = step;
     if (!this.has(from.x) && !this.has(to.x)) return;
     const a = this.world(from.x, from.y), b = this.world(to.x, to.y), dir = marchDir(owner);
-    const m = this.#ensureSoldier(step.id, owner);
+    const m = this.#ensureSoldier(step.id, owner, step.empire);
     m.position.copy(a);
     m.userData.marching = true;
     const walk = (k1, duration) => tween(duration, k => m.position.lerpVectors(a, b, k * k1), ease.linear);
@@ -545,11 +588,26 @@ export class Board {
         m.scale.setScalar(Math.max(0.01, 1 - k * k));
       }, ease.linear);
     } else if (step.kind === 'clash') {
-      const foe = this.#ensureSoldier(step.foe, 1 - owner);
+      const foe = this.#ensureSoldier(step.foe, 1 - owner, step.foeEmpire);
       foe.position.copy(b);
       await walk(0.5, 0.5);
       this.puff(a.clone().lerp(b, 0.75).setY(0.4), [SIDES[0].cap, SIDES[1].cap, 0xffffff], 26, 1.1);
       await Promise.all([this.#fling(m), this.#fling(foe)]);
+    } else if (step.kind === 'prick') {
+      if (this.has(to.x)) this.#ensureBuilding(step.building);
+      await walk(0.4, 0.4);
+      const hedgehog = this.buildings.get(step.building.id);
+      if (hedgehog) { // Curls up into a ball of needles.
+        tween(0.6, k => hedgehog.model.scale.set(1 + Math.sin(k * Math.PI) * 0.3, 1 + Math.sin(k * Math.PI) * 0.15, 1 + Math.sin(k * Math.PI) * 0.1));
+      }
+      this.puff(a.clone().lerp(b, 0.6).setY(0.4), [0x4d3324, 0xa07b58, 0xffffff], 18, 1);
+      await this.#fling(m);
+    } else if (step.kind === 'stuck') {
+      await walk(0.35, 0.4);
+      const near = m.position.clone();
+      this.puff(a.clone().lerp(b, 0.6).setY(0.1), [0xc8f0c0, 0xffffff], 8, 0.5);
+      await tween(0.7, k => m.position.copy(near).add(new THREE.Vector3(Math.sin(k * 40) * 0.04, 0, 0)), ease.linear);
+      await tween(0.25, k => m.position.lerpVectors(near, a, k));
     } else if (step.kind === 'attack') {
       await walk(0.3, 0.35);
       m.userData.marching = false;

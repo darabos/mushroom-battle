@@ -69,7 +69,7 @@ button.quiet { background: #dccfae; box-shadow: 0 4px 0 #94855e; }
 }
 #overlay.solid { background: radial-gradient(circle at 50% 35%, var(--glow), #14251f 75%); }
 #overlay.title { background: linear-gradient(rgba(15, 28, 23, 0.15), rgba(15, 28, 23, 0.75)); }
-#overlay.end { place-items: end center; }
+#overlay.end { place-items: end center; background: linear-gradient(transparent 45%, rgba(15, 28, 23, 0.8)); }
 #overlay.gone { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity 0.35s, visibility 0s 0.35s; }
 #overlay[data-player='0'] { --glow: #8a3526; }
 #overlay[data-player='1'] { --glow: #3b478f; }
@@ -79,3 +79,11 @@ button.quiet { background: #dccfae; box-shadow: 0 4px 0 #94855e; }
 #dialog button { font-size: 20px; padding: 12px 30px; margin: 8px; }
 #dialog .big { font-size: 74px; line-height: 1.1; }
 #dialog ul { text-align: left; background: rgba(20, 30, 26, 0.82); border-radius: 16px; padding: 14px 20px 14px 36px; }
+#empires { display: flex; gap: 24px; justify-content: center; }
+#empires > div { flex: 1; background: rgba(20, 30, 26, 0.85); border-radius: 16px; padding: 10px 16px; }
+#empires h3 { margin: 0 0 6px; font-size: 20px; }
+#empires p { font-size: 15px; margin: 8px 0 0; min-height: 4.4em; }
+#empires .row { display: flex; gap: 6px; justify-content: center; }
+#empires button { margin: 0; padding: 6px 10px; font-size: 26px; background: #3d5a4c; box-shadow: none; border: 3px solid transparent; }
+#empires button.selected { border-color: var(--gold); background: #587a68; }
+#dialog:has(#empires) { max-width: 860px; }
